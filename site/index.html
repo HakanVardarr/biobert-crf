@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Adding a CRF layer to BioBERT for disease name recognition</title>
+<style>
+  :root { --ink: #1a1a1a; --soft: #595959; --line: #c9c9c9; --bert: #257de0; --bio: #f47230; --crf: #00b894; --rule: #f2a600; }
+  * { box-sizing: border-box; }
+  body { font: 19px/1.5 "STIX Two Text", "Times New Roman", Times, serif; color: var(--ink); background: #fff; max-width: 800px; margin: 0 auto; padding: 64px 24px 96px; }
+  h1 { font-size: 34px; line-height: 1.2; font-weight: 600; text-align: center; margin: 0 0 20px; text-wrap: balance; }
+  .authors, .course { text-align: center; margin: 0; }
+  .course { color: var(--soft); }
+  h2 { font-size: 24px; font-weight: 600; margin: 48px 0 12px; }
+  p { margin: 0 0 14px; }
+  main p, .abstract p { text-align: justify; hyphens: auto; }
+  .abstract { margin: 36px 48px 0; font-size: 18px; }
+  .abstract h2 { font-size: 18px; text-align: center; margin: 0 0 6px; }
+  math[display=block] { margin: 18px 0; font-size: 21px; }
+  figure { margin: 32px 0; padding: 0; }
+  figcaption, caption { font-size: 17px; line-height: 1.4; text-align: left; }
+  figcaption { margin-top: 14px; }
+  caption { margin-bottom: 10px; caption-side: top; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  table.data { border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+  .data th { font-weight: 600; border-bottom: 1px solid var(--ink); }
+  th, td { text-align: left; padding: 6px 14px 6px 0; vertical-align: top; }
+  .outputs { border-top: 1px solid var(--line); margin-top: 14px; }
+  .outputs td { border-bottom: 1px solid var(--line); padding: 9px 14px 9px 0; }
+  .outputs td:first-child { white-space: nowrap; font-weight: 600; width: 1%; padding-right: 22px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 12px; }
+  button, select, textarea, input { font: inherit; font-size: 18px; color: inherit; background: #fff; border: 1px solid #858585; border-radius: 3px; }
+  button { padding: 4px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #f0f0f0; }
+  button[aria-pressed=true], button.main { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button:disabled { opacity: .45; cursor: default; }
+  select { padding: 4px 6px; }
+  textarea { width: 100%; padding: 10px; resize: vertical; display: block; margin-bottom: 10px; }
+  input[type=number] { width: 84px; padding: 3px 6px; }
+  :focus-visible { outline: 3px solid #257de0; outline-offset: 2px; }
+  mark { background: #ffe08a; color: inherit; padding: 1px 3px; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  svg { width: 100%; height: auto; display: block; font-size: 17px; overflow: visible; }
+  svg text { fill: var(--ink); }
+  svg .soft { fill: var(--soft); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 17px; margin: 4px 0 8px; }
+  .legend i { display: inline-block; width: 13px; height: 13px; margin-right: 7px; border-radius: 2px; }
+  .sequences { display: flex; flex-wrap: wrap; gap: 6px 8px; list-style: none; padding: 0; margin: 14px 0; }
+  .sequences li { border: 1px solid var(--line); padding: 2px 10px; }
+  .sequences .no { color: var(--soft); text-decoration: line-through; }
+  .sequences .win { border: 2px solid var(--ink); font-weight: 600; }
+  #tip { position: fixed; pointer-events: none; background: #fff; border: 1px solid var(--ink); padding: 5px 10px; font-size: 16px; line-height: 1.35; white-space: pre; z-index: 9; }
+  sup { line-height: 0; }
+  .refs { list-style: none; padding: 0; counter-reset: r; }
+  .refs li { counter-increment: r; margin-bottom: 8px; padding-left: 36px; text-indent: -36px; }
+  .refs li::before { content: "[" counter(r) "]"; display: inline-block; width: 36px; text-indent: 0; }
+  a { color: #1a55a8; }
+  @media (max-width: 600px) { body { padding-top: 32px; } .abstract { margin: 28px 0 0; } main p, .abstract p { text-align: left; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Adding a CRF Layer to BioBERT for Disease Name Recognition</h1>
+  <p class="authors">Bilgisu Cempel, Beyza Yüz, Hakan Vardar, Eren Köse, Mert Şensoy</p>
+  <p class="course">Artificial Intelligence in Healthcare, Final Project</p>
+  <section class="abstract">
+    <h2>Abstract</h2>
+    <p>BioBERT is a language model pretrained on medical text. We reproduce its disease name recognition experiment on the NCBI-Disease corpus and add one improvement, a conditional random field (CRF) that labels the whole sentence together instead of word by word. Over three training runs, BioBERT reaches an F1 of 88.45, against 85.61 for BERT. Adding the CRF gives 88.96. It removes all invalid label sequences and cuts false alarms by 22%, but it also misses more diseases, and the gain in F1 is not consistent across runs. More than half of the gain can be obtained without training a CRF, by forbidding invalid sequences at prediction time.</p>
+  </section>
+</header>
+<main>
+<h2>1 &nbsp;Introduction</h2>
+<p>Finding disease names in medical articles is a first step for search, literature review and database building. The task is called named entity recognition (NER). BERT [1] performs well on general text, but medical text uses different words. BioBERT [2] addresses this by continuing BERT’s pretraining on PubMed abstracts.</p>
+<p>The BioBERT paper chooses the label of each word independently. The model can therefore split one disease name into several, or produce label sequences that cannot exist. We test whether a CRF [3] fixes this. Figure 1 runs our three trained models live.</p>
+
+<figure>
+  <div class="controls" id="examples"><span>Examples:</span></div>
+  <textarea id="text" rows="3" maxlength="2000" aria-label="Medical sentence"></textarea>
+  <div class="controls"><button class="main" id="run">Find diseases</button><span id="status" role="status">Type an English medical sentence or pick an example.</span></div>
+  <div class="scroll"><table class="outputs" id="output" hidden><tbody></tbody></table></div>
+  <figcaption><b>Figure 1.</b> Live predictions of the three models (seed 42). Highlighted text is what each model marks as a disease. The examples come from the test set and were chosen because the models disagree on them.</figcaption>
+</figure>
+
+<h2>2 &nbsp;Method</h2>
+<p>Every word gets one of three labels: <b>B</b> (a disease name begins), <b>I</b> (it continues) or <b>O</b> (not a disease). As in the BioBERT paper, a linear layer on top of the encoder gives a score <math><msub><mi>P</mi><mrow><mi>t</mi><mo>,</mo><mi>y</mi></mrow></msub></math> to each label <math><mi>y</mi></math> of each word <math><mi>t</mi></math>. The baseline takes the highest score for each word. The CRF instead scores a complete label sequence:</p>
+<math display="block"><mi>s</mi><mo stretchy="false">(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo stretchy="false">)</mo><mo>=</mo><munderover><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>P</mi><mrow><mi>t</mi><mo>,</mo><msub><mi>y</mi><mi>t</mi></msub></mrow></msub><mo>+</mo><munderover><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>2</mn></mrow><mi>n</mi></munderover><msub><mi>A</mi><mrow><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><msub><mi>y</mi><mi>t</mi></msub></mrow></msub></math>
+<p>Here <math><mi>A</mi></math> holds a learned score for each pair of neighbouring labels. Scores for the first and last label are learned too and are left out of the formula. Training maximizes the probability of the correct sequence among all sequences:</p>
+<math display="block"><mi>p</mi><mo stretchy="false">(</mo><mi>y</mi><mo>|</mo><mi>x</mi><mo stretchy="false">)</mo><mo>=</mo><mfrac><mrow><mi>exp</mi><mo stretchy="false">(</mo><mi>s</mi><mo stretchy="false">(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo stretchy="false">)</mo><mo stretchy="false">)</mo></mrow><mrow><munder><mo>∑</mo><msup><mi>y</mi><mo>′</mo></msup></munder><mi>exp</mi><mo stretchy="false">(</mo><mi>s</mi><mo stretchy="false">(</mo><mi>x</mi><mo>,</mo><msup><mi>y</mi><mo>′</mo></msup><mo stretchy="false">)</mo><mo stretchy="false">)</mo></mrow></mfrac></math>
+<p>The sum is computed with the forward algorithm, and the best sequence is found with the Viterbi algorithm. We also forbid two things: O followed by I, and a sentence that starts with I. Figure 2 shows the effect on a two-word example.</p>
+
+<figure>
+  <div class="scroll"><table class="data" id="crfTable"></table></div>
+  <div class="controls" style="margin-top:14px"><label><input type="checkbox" id="rule" checked> Forbid invalid sequences</label><button id="reset">Reset scores</button></div>
+  <ul class="sequences" id="sequences"></ul>
+  <p id="crfResult" role="status"></p>
+  <figcaption><b>Figure 2.</b> Choosing labels for “clonal malignancy”, which is one disease (B, I). The scores are made up and can be edited. Each box is a label sequence with its total score. For simplicity the pair scores <math><mi>A</mi></math> are set to zero, which is close to what our model learned (Section 5).</figcaption>
+</figure>
+
+<h2>3 &nbsp;Experiments</h2>
+<p>We use the NCBI-Disease corpus [4], with 5,432 training, 923 development and 940 test sentences. All models are trained for 10 epochs with batch size 16 and learning rate 3×10<sup>−5</sup> (5×10<sup>−3</sup> for the CRF). We keep the epoch with the best development F1. The test set plays no part in this choice. Each model is trained with three random seeds. A prediction counts as correct only if both ends of the disease name match exactly.</p>
+<p>To see where a gain comes from, we also test <i>BioBERT + rule only</i>: the trained BioBERT baseline with invalid sequences forbidden at prediction time, and no CRF training.</p>
+
+<h2>4 &nbsp;Results</h2>
+<div class="scroll"><table class="data" id="scores"><caption><b>Table 1.</b> Test scores (%), mean ± standard deviation over three seeds. The last column is the F1 reported by Lee et al. [2].</caption></table></div>
+<p style="margin-top:22px">Our BERT result matches the paper. BioBERT beats BERT with every seed, by 2.8 points on average, which confirms the paper’s main claim. Our BioBERT score is 1.3 points below the published one. One possible reason is training length: the paper reports that NER needed more than 20 epochs, and we use 10.</p>
+<p>The CRF raises precision by 1.6 points and lowers recall by 0.7. Mean F1 rises by 0.5, but the change is +1.5, −0.1 and +0.2 for the three seeds (Figure 3). Three runs are not enough to say that the CRF is reliably better on the test set. On the development set it is ahead with every seed, by 1.1 points on average (Figure 4).</p>
+
+<figure>
+  <div class="controls" id="metrics" role="group" aria-label="Metric"></div>
+  <div id="dots"></div>
+  <figcaption><b>Figure 3.</b> Test scores of each seed (dots), our mean (vertical line) and the score in the paper (diamond). Point at a mark to see its value.</figcaption>
+</figure>
+<figure>
+  <div class="legend" id="curveLegend"></div>
+  <div id="curves"></div>
+  <figcaption><b>Figure 4.</b> Development F1 (%) after each epoch, mean over three seeds. The shaded area is the range between the lowest and highest seed.</figcaption>
+</figure>
+
+<h2>5 &nbsp;Error analysis</h2>
+<p>The CRF changes the type of error more than the number (Figure 5). Invalid sequences disappear, split names drop by half and false alarms fall from 62 to 48. In return, more diseases are missed completely (33 instead of 27). The model becomes more cautious.</p>
+<figure>
+  <div class="controls"><label for="compare">Compare BioBERT + CRF with</label><select id="compare"><option>BioBERT</option><option>BERT</option><option>BioBERT + rule only</option></select></div>
+  <div class="legend" id="errorLegend"></div>
+  <div id="errors"></div>
+  <figcaption><b>Figure 5.</b> Errors on the test set, average per seed. “Invalid label” counts I labels with no disease name before them, and can overlap with the other types.</figcaption>
+</figure>
+<p>The learned pair scores (seed 42) are all close to zero, at most 0.07 in size, so the CRF did not learn strong label patterns of its own. The rule alone gives 0.3 of the 0.5 points. The rest likely comes from training on whole sentences. Figure 6 lets the reader check individual sentences.</p>
+<figure>
+  <div class="controls">
+    <label for="kind">Show</label>
+    <select id="kind"><option value="fixed">fixed by the CRF</option><option value="broken">broken by the CRF</option><option value="both">both wrong</option></select>
+    <label for="seed">Seed</label><select id="seed"></select>
+    <button id="prev">Previous</button><button id="next">Next</button><span id="place" role="status"></span>
+  </div>
+  <div class="scroll"><table class="outputs" id="browser"><tbody></tbody></table></div>
+  <figcaption><b>Figure 6.</b> All test sentences on which BioBERT and BioBERT + CRF disagree.</figcaption>
+</figure>
+
+<h2>6 &nbsp;Conclusion</h2>
+<p>We reproduced the advantage of BioBERT over BERT on disease name recognition. Adding a CRF guarantees valid label sequences and makes the model more precise, but the gain in F1 is small and varies between runs. When a full CRF is not wanted, forbidding invalid sequences at prediction time is a cheap alternative. Our study is limited to one corpus, three seeds and 10 epochs. Disease names that never appear in the training data remain the harder problem: recall on them is about 82%, against 95% for names seen in training.</p>
+
+<h2>References</h2>
+<ol class="refs">
+  <li>J. Devlin, M.-W. Chang, K. Lee, K. Toutanova. BERT: Pre-training of deep bidirectional transformers for language understanding. <i>NAACL-HLT</i>, 2019.</li>
+  <li>J. Lee, W. Yoon, S. Kim, D. Kim, S. Kim, C. H. So, J. Kang. BioBERT: a pre-trained biomedical language representation model for biomedical text mining. <i>Bioinformatics</i>, 36(4):1234–1240, 2020.</li>
+  <li>J. Lafferty, A. McCallum, F. Pereira. Conditional random fields: Probabilistic models for segmenting and labeling sequence data. <i>ICML</i>, 2001.</li>
+  <li>R. I. Doğan, R. Leaman, Z. Lu. NCBI disease corpus: A resource for disease name recognition and concept normalization. <i>Journal of Biomedical Informatics</i>, 47:1–10, 2014.</li>
+</ol>
+</main>
+<div id="tip" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const label = name => name === "BioBERT+CRF" ? "BioBERT + CRF" : name;
+const COLOR = {"BERT": "var(--bert)", "BioBERT": "var(--bio)", "BioBERT+CRF": "var(--crf)", "BioBERT + rule only": "var(--rule)"};
+const mean = v => v.reduce((a, b) => a + b) / v.length;
+const sd = v => Math.sqrt(v.reduce((a, b) => a + (b - mean(v)) ** 2, 0) / (v.length - 1));
+
+// Fill a cell with text pieces, highlighting the ones inside a span
+function highlight(cell, pieces, spans, sep) {
+  let at = 0;
+  const cut = (a, b) => sep === "" ? pieces.slice(a, b) : pieces.slice(a, b).join(sep);
+  for (const [a, b] of spans) {
+    cell.append(cut(at, a) + (at < a ? sep : ""), el("mark", cut(a, b)), sep);
+    at = b;
+  }
+  cell.append(cut(at, pieces.length));
+  return cell;
+}
+
+/* Figure 1: live demo */
+const EXAMPLES = [
+  ["T-cell leukaemia", "Clustering of missense mutations in the ataxia-telangiectasia gene in a sporadic T-cell leukaemia.", ["ataxia-telangiectasia", "sporadic T-cell leukaemia"]],
+  ["Abbreviations", "Two of seventeen mutated T-PLL samples had a previously reported A-T allele.", ["T-PLL", "A-T"]],
+  ["Skin disease", "Patients with generalized atrophic benign epidermolysis bullosa often show decreased expression of type XVII collagen, a transmembrane hemidesmosomal protein encoded by COL17A1.", ["atrophic benign epidermolysis bullosa"]],
+  ["CRF error", "The patients father and two brothers also had C6D, but gave no history of meningitis or other neisserial infection.", ["C6D", "meningitis", "neisserial infection"]],
+];
+async function run() {
+  const text = $("text").value.replace(/[\u{10000}-\u{10FFFF}]/gu, " ");   // Python counts emoji differently
+  if (!text.trim()) { $("status").textContent = "Type a sentence first."; return; }
+  $("run").disabled = true;
+  $("status").textContent = "Working…";
+  try {
+    const response = await fetch("/predict", {method: "POST", body: JSON.stringify({text})});
+    if (!response.ok) throw new Error();
+    const rows = Object.entries(await response.json());
+    const example = EXAMPLES.find(e => e[1] === text);
+    if (example) rows.unshift(["Correct", example[2].map(d => [text.indexOf(d), text.indexOf(d) + d.length])]);
+    $("output").tBodies[0].replaceChildren(...rows.map(([name, spans]) => {
+      const tr = el("tr"); tr.append(el("td", label(name)), highlight(el("td"), text, spans, "")); return tr;
+    }));
+    $("output").hidden = false;
+    $("status").textContent = "";
+  } catch {
+    $("status").textContent = "The models did not answer. Check that app.py is still running in Terminal.";
+  }
+  $("run").disabled = false;
+}
+for (const [name, text] of EXAMPLES) {
+  const b = el("button", name);
+  b.onclick = () => { $("text").value = text; run(); };
+  $("examples").append(b);
+}
+$("run").onclick = run;
+$("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!$("run").disabled) run(); } };
+
+/* Figure 2: CRF example */
+const TAGS = ["O", "B", "I"], WORDS = ["clonal", "malignancy"], START = [[2.1, 2.0, 0.0], [0.0, 1.0, 3.0]];
+{
+  const head = $("crfTable").insertRow();
+  ["Word", ...TAGS].forEach(t => head.append(el("th", t)));
+  WORDS.forEach((w, i) => {
+    const tr = $("crfTable").insertRow();
+    tr.append(el("td", w));
+    TAGS.forEach((t, j) => {
+      const input = Object.assign(el("input"), {type: "number", step: 0.1, value: START[i][j].toFixed(1), id: `s${i}${j}`, oninput: drawCrf});
+      input.setAttribute("aria-label", `Score of ${t} for ${w}`);
+      tr.insertCell().append(input);
+    });
+  });
+}
+function drawCrf() {
+  const s = WORDS.map((_, i) => TAGS.map((_, j) => Number($(`s${i}${j}`).value) || 0));
+  const all = TAGS.flatMap((a, i) => TAGS.map((b, j) => ({name: `${a}, ${b}`, total: s[0][i] + s[1][j], bad: a === "I" || (a === "O" && b === "I")})));
+  all.sort((x, y) => y.total - x.total);
+  const single = all[0], best = $("rule").checked ? all.find(q => !q.bad) : single;
+  $("sequences").replaceChildren(...all.map(q => el("li", `${q.name}: ${q.total.toFixed(1)}`, q === best ? "win" : q.bad && $("rule").checked ? "no" : "")));
+  $("crfResult").textContent = `Word by word: ${single.name}${single.bad ? " (invalid)" : ""}. Whole sentence${$("rule").checked ? " with the rule" : " without the rule"}: ${best.name}.`;
+}
+$("rule").onchange = drawCrf;
+$("reset").onclick = () => { START.forEach((r, i) => r.forEach((v, j) => $(`s${i}${j}`).value = v.toFixed(1))); $("rule").checked = true; drawCrf(); };
+drawCrf();
+
+/* Charts */
+const NS = "http://www.w3.org/2000/svg";
+function svg(w, h, title) {
+  const e = document.createElementNS(NS, "svg");
+  e.setAttribute("viewBox", `0 0 ${w} ${h}`); e.setAttribute("role", "img"); e.setAttribute("aria-label", title);
+  e.add = (tag, attrs, text) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text != null) n.textContent = text; e.append(n); return n; };
+  return e;
+}
+function tip(event, text) {
+  const t = $("tip");
+  t.hidden = !text;
+  if (!text) return;
+  t.textContent = text;
+  t.style.left = Math.min(event.clientX + 14, innerWidth - t.offsetWidth - 8) + "px";
+  t.style.top = Math.max(event.clientY - t.offsetHeight - 10, 8) + "px";
+}
+const hover = (node, text) => { node.addEventListener("pointermove", e => tip(e, text)); node.addEventListener("pointerleave", () => tip()); };
+const legend = (id, names) => $(id).replaceChildren(...names.map(n => { const s = el("span"), i = el("i"); i.style.background = COLOR[n]; s.append(i, label(n)); return s; }));
+
+const PAPER = {precision: {"BERT": 84.12, "BioBERT": 88.22}, recall: {"BERT": 87.19, "BioBERT": 91.25}, f1: {"BERT": 85.63, "BioBERT": 89.71}};
+const METRICS = {f1: "F1", precision: "Precision", recall: "Recall"};
+
+function drawDots(data, metric) {
+  const names = Object.keys(data.test), W = 752, left = 180, right = 20, rowH = 62, H = names.length * rowH + 52;
+  const values = [...names.flatMap(n => data.test[n][metric]), ...Object.values(PAPER[metric])];
+  const lo = Math.floor(Math.min(...values) - 0.3), hi = Math.ceil(Math.max(...values) + 0.3);
+  const x = v => left + (v - lo) / (hi - lo) * (W - left - right), g = svg(W, H, `Test ${METRICS[metric]} per model and seed`);
+  for (let v = lo; v <= hi; v++) {
+    g.add("line", {x1: x(v), x2: x(v), y1: 6, y2: H - 48, stroke: "#e2e2e2"});
+    g.add("text", {x: x(v), y: H - 28, "text-anchor": "middle", class: "soft"}, v);
+  }
+  g.add("text", {x: (left + W - right) / 2, y: H - 6, "text-anchor": "middle", class: "soft"}, `Test ${METRICS[metric]} (%)`);
+  names.forEach((n, i) => {
+    const y = 42 + i * rowH, v = data.test[n][metric], m = mean(v);
+    g.add("text", {x: left - 16, y: y + 6, "text-anchor": "end"}, label(n));
+    g.add("line", {x1: x(m), x2: x(m), y1: y - 14, y2: y + 14, stroke: "#1a1a1a", "stroke-width": 2});
+    g.add("text", {x: x(m), y: y - 20, "text-anchor": "middle", "font-weight": 600}, m.toFixed(2));
+    v.forEach((q, k) => hover(g.add("circle", {cx: x(q), cy: y, r: 7, fill: COLOR[n], stroke: "#fff", "stroke-width": 2}), `${label(n)}, seed ${data.seeds[k]}\n${METRICS[metric]} ${q.toFixed(2)}`));
+    const p = PAPER[metric][n];
+    if (p) hover(g.add("path", {d: `M${x(p)} ${y - 8}l8 8l-8 8l-8 -8z`, fill: "#fff", "fill-opacity": 0.01, stroke: "#1a1a1a", "stroke-width": 1.8}), `${n} in the paper\n${METRICS[metric]} ${p.toFixed(2)}`);
+  });
+  $("dots").replaceChildren(g);
+}
+
+function drawCurves(data) {
+  const names = Object.keys(data.dev_f1), W = 752, H = 360, left = 44, right = 14, top = 10, bottom = 52, E = data.epochs;
+  const all = names.flatMap(n => data.dev_f1[n].flat()), lo = Math.floor(Math.min(...all) / 2) * 2, hi = Math.ceil(Math.max(...all) / 2) * 2;
+  const x = e => left + (e - 1) / (E - 1) * (W - left - right), y = v => top + (hi - v) / (hi - lo) * (H - top - bottom);
+  const g = svg(W, H, "Development F1 per epoch");
+  for (let v = lo; v <= hi; v += 2) {
+    g.add("line", {x1: left, x2: W - right, y1: y(v), y2: y(v), stroke: "#e2e2e2"});
+    g.add("text", {x: left - 10, y: y(v) + 6, "text-anchor": "end", class: "soft"}, v);
+  }
+  const epochs = [...Array(E).keys()], at = (n, e) => data.dev_f1[n].map(r => r[e]);
+  epochs.forEach(e => g.add("text", {x: x(e + 1), y: H - 28, "text-anchor": "middle", class: "soft"}, e + 1));
+  g.add("text", {x: (left + W - right) / 2, y: H - 4, "text-anchor": "middle", class: "soft"}, "Epoch");
+  for (const n of names) {
+    const up = epochs.map(e => `${x(e + 1)},${y(Math.max(...at(n, e)))}`), down = epochs.map(e => `${x(e + 1)},${y(Math.min(...at(n, e)))}`).reverse();
+    g.add("polygon", {points: [...up, ...down].join(" "), style: `fill:${COLOR[n]}`, "fill-opacity": 0.13});
+  }
+  for (const n of names) g.add("polyline", {points: epochs.map(e => `${x(e + 1)},${y(mean(at(n, e)))}`).join(" "), fill: "none", style: `stroke:${COLOR[n]}`, "stroke-width": 2.5});
+  const line = g.add("line", {y1: top, y2: H - bottom, stroke: "#1a1a1a", visibility: "hidden"});
+  const area = g.add("rect", {x: left - 10, y: 0, width: W - left, height: H - bottom, fill: "transparent"});
+  area.addEventListener("pointermove", ev => {
+    const box = g.getBoundingClientRect(), px = (ev.clientX - box.left) / box.width * W;
+    const e = Math.min(E - 1, Math.max(0, Math.round((px - left) / (W - left - right) * (E - 1))));
+    line.setAttribute("x1", x(e + 1)); line.setAttribute("x2", x(e + 1)); line.setAttribute("visibility", "visible");
+    tip(ev, `Epoch ${e + 1}\n` + [...names].reverse().map(n => `${label(n)}  ${mean(at(n, e)).toFixed(2)}`).join("\n"));
+  });
+  area.addEventListener("pointerleave", () => { line.setAttribute("visibility", "hidden"); tip(); });
+  $("curves").replaceChildren(g);
+  legend("curveLegend", names);
+}
+
+const ERRORS = {"false alarm": "False alarm", "other wrong boundary": "Wrong boundary", "missed completely": "Missed completely", "split in pieces": "Split in pieces", "I without B": "Invalid label"};
+function drawErrors(data) {
+  const names = [$("compare").value, "BioBERT+CRF"], keys = Object.keys(ERRORS), W = 752, left = 160, rowH = 62, g = svg(W, keys.length * rowH, "Errors by type");
+  const top = Math.max(...Object.values(data.errors).flatMap(e => keys.map(k => e[k]))), w = v => v / top * (W - left - 60);
+  keys.forEach((k, i) => {
+    g.add("text", {x: left - 14, y: i * rowH + 33, "text-anchor": "end"}, ERRORS[k]);
+    names.forEach((n, j) => {
+      const v = data.errors[n][k], y = i * rowH + 5 + j * 24;
+      g.add("rect", {x: left, y, width: w(v), height: 21, style: `fill:${COLOR[n]}`});
+      g.add("text", {x: left + w(v) + 8, y: y + 16.5}, v.toFixed(1));
+    });
+  });
+  g.add("line", {x1: left, x2: left, y1: 0, y2: keys.length * rowH - 8, stroke: "#858585"});
+  $("errors").replaceChildren(g);
+  legend("errorLegend", names);
+}
+
+fetch("/summary.json").then(r => r.json()).then(data => {
+  const order = ["BERT", "BioBERT", "BioBERT + rule only", "BioBERT+CRF"];
+  data.test = Object.fromEntries(order.map(n => [n, data.test[n]]));
+  const cell = v => `${mean(v).toFixed(2)} ± ${sd(v).toFixed(2)}`, table = $("scores");
+  const head = table.insertRow();
+  ["Model", "Precision", "Recall", "F1", "F1 in paper"].forEach(t => head.append(el("th", t)));
+  const best = {}; for (const m in METRICS) best[m] = Math.max(...order.map(n => mean(data.test[n][m])));
+  for (const n of order) {
+    const tr = table.insertRow();
+    tr.append(el("td", label(n)));
+    for (const m of ["precision", "recall", "f1"]) { const c = el("td"); c.append(mean(data.test[n][m]) === best[m] ? el("b", cell(data.test[n][m])) : cell(data.test[n][m])); tr.append(c); }
+    tr.append(el("td", PAPER.f1[n]?.toFixed(2) ?? "–"));
+  }
+  for (const m in METRICS) {
+    const b = el("button", METRICS[m]);
+    b.setAttribute("aria-pressed", m === "f1");
+    b.onclick = () => { for (const o of $("metrics").children) o.setAttribute("aria-pressed", o === b); drawDots(data, m); };
+    $("metrics").append(b);
+  }
+  drawDots(data, "f1"); drawCurves(data); drawErrors(data);
+  $("compare").onchange = () => drawErrors(data);
+}).catch(() => { $("dots").textContent = "final/summary.json could not be loaded."; });
+
+/* Figure 6: disagreements */
+fetch("/disagreements.json").then(r => r.json()).then(data => {
+  let at = 0;
+  Object.keys(data).forEach(s => $("seed").append(el("option", s)));
+  const draw = () => {
+    const list = data[$("seed").value].filter(d => d.kind === $("kind").value), d = list[at];
+    $("place").textContent = list.length ? `${at + 1} of ${list.length}` : "none";
+    $("prev").disabled = at === 0; $("next").disabled = at >= list.length - 1;
+    $("browser").tBodies[0].replaceChildren(...(d ? [["Correct", d.gold], ["BioBERT", d.BioBERT], ["BioBERT + CRF", d["BioBERT+CRF"]]] : []).map(([n, spans]) => {
+      const tr = el("tr"); tr.append(el("td", n), highlight(el("td"), d.words, spans, " ")); return tr;
+    }));
+  };
+  $("kind").onchange = $("seed").onchange = () => { at = 0; draw(); };
+  $("prev").onclick = () => { at--; draw(); };
+  $("next").onclick = () => { at++; draw(); };
+  draw();
+}).catch(() => { $("place").textContent = "The sentences could not be loaded."; });
+</script>
+</body>
+</html>
